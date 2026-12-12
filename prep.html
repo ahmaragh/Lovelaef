@@ -41,12 +41,15 @@
   .reset { border: 1.5px solid var(--line); background: transparent; color: var(--muted); border-radius: 999px; padding: 4px 14px; font-weight: 700; }
   .reset.arm { border-color: var(--brand); color: var(--brand); }
 
+  .rows { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding-inline-end: 2px; }
+  .orow { display: grid; grid-template-columns: minmax(0, 11fr) minmax(0, 9fr); gap: 14px; align-items: start; border-top: 2px solid var(--line); padding-top: 10px; }
+  .orow:first-child { border-top: 0; padding-top: 0; }
+  .obox { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   .cols { display: grid; grid-template-columns: minmax(0, 11fr) minmax(0, 9fr); gap: 14px; min-height: 0; }
   .panel { min-height: 0; min-width: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-inline-end: 2px; }
   .panel + .panel { border-inline-start: 2px solid var(--line); padding-inline-start: 14px; }
   .batch-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 1.3rem; font-weight: 800; color: var(--brand); }
   .batch-title small { font-size: 1rem; font-weight: 500; color: var(--muted); }
-  .batch-title:not(:first-child) { border-top: 2px solid var(--line); padding-top: 10px; margin-top: 4px; }
   .group-title { display: flex; justify-content: space-between; align-items: baseline; color: var(--muted); font-weight: 700; font-size: 1rem; font-variant-numeric: tabular-nums; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 8px; }
 
@@ -95,7 +98,8 @@
   @media (max-width: 760px) {
     html, body { height: auto; }
     .app { height: auto; grid-template-rows: auto auto; }
-    .cols { grid-template-columns: minmax(0, 1fr); }
+    .cols, .orow { grid-template-columns: minmax(0, 1fr); }
+    .rows { overflow: visible; }
     .panel { overflow: visible; }
     .panel + .panel { border-inline-start: 0; padding-inline-start: 0; border-top: 2px solid var(--line); padding-top: 12px; }
   }
@@ -108,10 +112,7 @@
     <h1>السبت 12 ديسمبر · 8 طلبات</h1>
     <div class="meta"><span id="progress"></span><button class="reset" id="reset" type="button">تصفير</button><a class="reset" href="./" style="text-decoration:none">رجوع للتطبيق</a></div>
   </div>
-  <div class="cols">
-    <section class="panel" id="items" aria-label="الأصناف"></section>
-    <section class="panel" id="orders" aria-label="متابعة الطلبات"></section>
-  </div>
+  <div class="rows" id="rows"></div>
 </div>
 
 <script>
@@ -139,12 +140,12 @@
     return { num, who, hour, pickup, note, lines: all.filter((l) => ITEMS[l.k][1] !== 'extra'), extras: all.filter((l) => ITEMS[l.k][1] === 'extra') };
   });
   const fmtHour = (h) => `${h > 12 ? h - 12 : h}:00 ${h >= 12 ? 'م' : 'ص'}`;
-  // الدفعات: كل دفعة تُحضَّر لحالها، وترتيب الطلبات داخلها هو أولوية التوزيع
-  const BATCHES = [['الدفعة الأولى', [132, 147, 149]], ['الدفعة الثانية', [146, 140, 148, 150, 141]]].map(([title, nums], b) => ({ b, title, need: {}, orders: nums.map((n) => ORDERS.find((o) => o.num === n)) }));
+  // كل طلب يُحضَّر لحاله، بهذا الترتيب
+  const BATCHES = [132, 147, 149, 141, 146, 140, 148, 150].map((n, b) => { const o = ORDERS.find((x) => x.num === n); return { b, title: o.who, need: {}, orders: [o] }; });
   BATCHES.forEach((B) => B.orders.forEach((o) => o.lines.forEach((l) => { B.need[l.k] = (B.need[l.k] || 0) + l.q; })));
   const TOTAL = BATCHES.reduce((s, B) => s + Object.values(B.need).reduce((a, v) => a + v, 0), 0);
 
-  const KEY = 'waraqat-hob-prep-2026-12-12-batches';
+  const KEY = 'waraqat-hob-prep-2026-12-12-per-order';
   let state = { made: {}, packed: {} };
   try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s && typeof s === 'object') state = { made: s.made || {}, packed: s.packed || {} }; } catch (e) {}
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} };
@@ -177,33 +178,23 @@
     extra: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
   };
 
-  function renderItems() {
-    const root = $('items'); root.replaceChildren();
-    const FRIED = ['crazy', 'temp'];
-    BATCHES.forEach((B) => {
-      const bt = el('div', 'batch-title'); bt.append(el('span', null, B.title), el('small', null, B.orders.map((o) => o.who).join('، '))); root.append(bt);
-      GROUPS.forEach(([g, title, unit]) => {
-        const keys = Object.keys(ITEMS).filter((k) => ITEMS[k][1] === g && B.need[k]).sort((a, b) => (FRIED.indexOf(a) - FRIED.indexOf(b)) * (FRIED.includes(a) || FRIED.includes(b) ? 1 : 0) || B.need[b] - B.need[a]);
-        if (!keys.length) return;
-        const head = el('div', 'group-title');
-        head.append(el('span', null, title), el('span', null, `${keys.reduce((s, k) => s + made(B, k), 0)} من ${keys.reduce((s, k) => s + B.need[k], 0)} ${unit}`));
-        const grid = el('div', 'grid');
-        keys.forEach((k) => {
-          const m = made(B, k), card = el('div', 'item' + (m >= B.need[k] ? ' full' : ''));
-          const step = el('div', 'step'), minus = el('button', 'minus', '−'), plus = el('button', 'plus', '+'), count = el('div', 'count');
-          minus.type = plus.type = 'button'; minus.dataset.k = plus.dataset.k = k; minus.dataset.b = plus.dataset.b = B.b; minus.dataset.d = '-1'; plus.dataset.d = '1';
-          minus.disabled = m <= 0; plus.disabled = m >= B.need[k];
-          minus.setAttribute('aria-label', `نقص واحد من ${ITEMS[k][0]}`); plus.setAttribute('aria-label', `زيادة واحد على ${ITEMS[k][0]}`);
-          count.append(el('b', null, String(m)), el('span', null, ` / ${B.need[k]}`));
-          const pic = el('img'); pic.src = IMG[k] || ''; pic.alt = ''; pic.width = 54; pic.height = 54;
-          step.append(minus, count, plus); card.append(pic, el('div', 'name', ITEMS[k][0]), step); grid.append(card);
-        });
-        root.append(head, grid);
-      });
+  const FRIED = ['crazy', 'temp'];
+  const GROUP_ORDER = GROUPS.map((g) => g[0]);
+  function itemsOf(B) {
+    const box = el('div', 'obox'), grid = el('div', 'grid');
+    const keys = Object.keys(B.need).sort((a, b) => GROUP_ORDER.indexOf(ITEMS[a][1]) - GROUP_ORDER.indexOf(ITEMS[b][1]) || (FRIED.includes(a) - FRIED.includes(b)) || FRIED.indexOf(a) - FRIED.indexOf(b) || B.need[b] - B.need[a]);
+    keys.forEach((k) => {
+      const m = made(B, k), card = el('div', 'item' + (m >= B.need[k] ? ' full' : ''));
+      const step = el('div', 'step'), minus = el('button', 'minus', '−'), plus = el('button', 'plus', '+'), count = el('div', 'count');
+      minus.type = plus.type = 'button'; minus.dataset.k = plus.dataset.k = k; minus.dataset.b = plus.dataset.b = B.b; minus.dataset.d = '-1'; plus.dataset.d = '1';
+      minus.disabled = m <= 0; plus.disabled = m >= B.need[k];
+      minus.setAttribute('aria-label', `نقص واحد من ${ITEMS[k][0]}`); plus.setAttribute('aria-label', `زيادة واحد على ${ITEMS[k][0]}`);
+      count.append(el('b', null, String(m)), el('span', null, ` / ${B.need[k]}`));
+      const pic = el('img'); pic.src = IMG[k] || ''; pic.alt = ''; pic.width = 54; pic.height = 54;
+      step.append(minus, count, plus); card.append(pic, el('div', 'name', ITEMS[k][0]), step); grid.append(card);
     });
-    const ex = {}; ORDERS.forEach((o) => o.extras.forEach((l) => { ex[l.k] = (ex[l.k] || 0) + l.q; }));
-    const head = el('div', 'group-title'); head.append(el('span', null, 'الإضافات'));
-    root.append(head, el('div', 'extras', Object.keys(ex).map((k) => `${ex[k]} ${ITEMS[k][0]}`).join(' · ')));
+    const bt = el('div', 'batch-title'); bt.append(el('span', null, `${B.b + 1}. ${B.title}`), el('small', null, `${keys.reduce((s, k) => s + made(B, k), 0)} من ${keys.reduce((s, k) => s + B.need[k], 0)}`));
+    box.append(bt, grid); return box;
   }
 
   function orderCard(o, got) {
@@ -233,17 +224,11 @@
     return { card, packed, ready };
   }
 
-  function renderOrders() {
-    const root = $('orders'), got = allocate(); root.replaceChildren();
-    const cards = BATCHES.map((B) => B.orders.map((o) => orderCard(o, got[o.num])));
-    const section = (title, list, emptyText) => { const head = el('div', 'group-title'); head.append(el('span', null, title), el('span', null, String(list.length))); root.append(head); if (list.length) list.forEach((c) => root.append(c.card)); else if (emptyText) root.append(el('div', 'empty', emptyText)); };
-    section('جاهز للتعبئة', cards.flat().filter((c) => c.ready), 'لا يوجد طلب مكتمل بعد. يظهر الطلب هنا أول ما تكتمل أصنافه.');
-    BATCHES.forEach((B, i) => { const list = cards[i].filter((c) => !c.ready && !c.packed); if (list.length) section(`${B.title} · قيد التحضير`, list); });
-    const done = cards.flat().filter((c) => c.packed); if (done.length) section('تمت التعبئة', done);
-  }
-
   function render() {
-    renderItems(); renderOrders();
+    const root = $('rows'), got = allocate(); root.replaceChildren();
+    BATCHES.forEach((B) => { const row = el('div', 'orow'); row.append(itemsOf(B), orderCard(B.orders[0], got[B.orders[0].num]).card); root.append(row); });
+    const ex = {}; ORDERS.forEach((o) => o.extras.forEach((l) => { ex[l.k] = (ex[l.k] || 0) + l.q; }));
+    root.append(el('div', 'extras', 'الإضافات: ' + Object.keys(ex).map((k) => `${ex[k]} ${ITEMS[k][0]}`).join(' · ')));
     const m = BATCHES.reduce((s, B) => s + Object.keys(B.need).reduce((a, k) => a + made(B, k), 0), 0), p = ORDERS.filter((o) => state.packed[o.num]).length;
     $('progress').textContent = `تم تحضير ${m} من ${TOTAL} · تعبئة ${p} من ${ORDERS.length}`;
   }
@@ -252,15 +237,12 @@
   const keepAwake = () => { try { if (!lock && navigator.wakeLock && document.visibilityState === 'visible') navigator.wakeLock.request('screen').then((l) => { lock = l; l.addEventListener('release', () => { lock = null; }); }).catch(() => {}); } catch (e) {} };
   document.addEventListener('visibilitychange', keepAwake);
 
-  $('items').addEventListener('click', (e) => {
-    const b = e.target.closest('button[data-k]'); if (!b || b.disabled) return;
-    const k = b.dataset.k, B = BATCHES[Number(b.dataset.b)], y = $('items').scrollTop; state.made[`${B.b}:${k}`] = Math.max(0, Math.min(B.need[k], made(B, k) + Number(b.dataset.d)));
-    save(); keepAwake(); render(); $('items').scrollTop = y;
-  });
-  $('orders').addEventListener('click', (e) => {
-    const b = e.target.closest('button[data-num]'); if (!b || b.disabled) return;
-    const n = b.dataset.num; if (state.packed[n]) delete state.packed[n]; else state.packed[n] = true;
-    save(); keepAwake(); render();
+  $('rows').addEventListener('click', (e) => {
+    const y = $('rows').scrollTop, c = e.target.closest('button[data-k]'), n = e.target.closest('button[data-num]');
+    if (c && !c.disabled) { const k = c.dataset.k, B = BATCHES[Number(c.dataset.b)]; state.made[`${B.b}:${k}`] = Math.max(0, Math.min(B.need[k], made(B, k) + Number(c.dataset.d))); }
+    else if (n && !n.disabled) { const num = n.dataset.num; if (state.packed[num]) delete state.packed[num]; else state.packed[num] = true; }
+    else return;
+    save(); keepAwake(); render(); $('rows').scrollTop = y;
   });
   let armed = 0;
   $('reset').onclick = () => {
