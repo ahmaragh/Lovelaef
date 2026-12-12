@@ -44,6 +44,9 @@
   .cols { display: grid; grid-template-columns: minmax(0, 11fr) minmax(0, 9fr); gap: 14px; min-height: 0; }
   .panel { min-height: 0; min-width: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-inline-end: 2px; }
   .panel + .panel { border-inline-start: 2px solid var(--line); padding-inline-start: 14px; }
+  .batch-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 1.3rem; font-weight: 800; color: var(--brand); }
+  .batch-title small { font-size: 1rem; font-weight: 500; color: var(--muted); }
+  .batch-title:not(:first-child) { border-top: 2px solid var(--line); padding-top: 10px; margin-top: 4px; }
   .group-title { display: flex; justify-content: space-between; align-items: baseline; color: var(--muted); font-weight: 700; font-size: 1rem; font-variant-numeric: tabular-nums; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 8px; }
 
@@ -136,23 +139,27 @@
     return { num, who, hour, pickup, note, lines: all.filter((l) => ITEMS[l.k][1] !== 'extra'), extras: all.filter((l) => ITEMS[l.k][1] === 'extra') };
   });
   const fmtHour = (h) => `${h > 12 ? h - 12 : h}:00 ${h >= 12 ? 'م' : 'ص'}`;
-  const NEED = {}; ORDERS.forEach((o) => o.lines.forEach((l) => { NEED[l.k] = (NEED[l.k] || 0) + l.q; }));
-  const TOTAL = Object.values(NEED).reduce((s, v) => s + v, 0);
+  // الدفعات: كل دفعة تُحضَّر لحالها، وترتيب الطلبات داخلها هو أولوية التوزيع
+  const BATCHES = [['الدفعة الأولى', [132, 147, 149]], ['الدفعة الثانية', [146, 140, 148, 150, 141]]].map(([title, nums], b) => ({ b, title, need: {}, orders: nums.map((n) => ORDERS.find((o) => o.num === n)) }));
+  BATCHES.forEach((B) => B.orders.forEach((o) => o.lines.forEach((l) => { B.need[l.k] = (B.need[l.k] || 0) + l.q; })));
+  const TOTAL = BATCHES.reduce((s, B) => s + Object.values(B.need).reduce((a, v) => a + v, 0), 0);
 
-  const KEY = 'waraqat-hob-prep-2026-12-12';
+  const KEY = 'waraqat-hob-prep-2026-12-12-batches';
   let state = { made: {}, packed: {} };
   try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s && typeof s === 'object') state = { made: s.made || {}, packed: s.packed || {} }; } catch (e) {}
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} };
-  const made = (k) => Math.max(0, Math.min(NEED[k] || 0, state.made[k] || 0));
+  const made = (B, k) => Math.max(0, Math.min(B.need[k] || 0, state.made[`${B.b}:${k}`] || 0));
 
-  // allocate(made, packed) -> { orderNum: { lineIndex: unitsCovered } }
-  // What has been made goes first to orders already ticked as packed, then to the rest in delivery order.
+  // allocate() -> { orderNum: [unitsCovered per line] }
+  // Inside each batch, what has been made goes first to orders already ticked as packed, then to the rest in order.
   function allocate() {
-    const left = {}; Object.keys(NEED).forEach((k) => { left[k] = made(k); });
     const got = {};
-    const give = (o) => { got[o.num] = o.lines.map((l) => { const g = Math.min(l.q, left[l.k]); left[l.k] -= g; return g; }); };
-    ORDERS.filter((o) => state.packed[o.num]).forEach(give);
-    ORDERS.filter((o) => !state.packed[o.num]).forEach(give);
+    BATCHES.forEach((B) => {
+      const left = {}; Object.keys(B.need).forEach((k) => { left[k] = made(B, k); });
+      const give = (o) => { got[o.num] = o.lines.map((l) => { const g = Math.min(l.q, left[l.k]); left[l.k] -= g; return g; }); };
+      B.orders.filter((o) => state.packed[o.num]).forEach(give);
+      B.orders.filter((o) => !state.packed[o.num]).forEach(give);
+    });
     return got;
   }
 
@@ -172,23 +179,27 @@
 
   function renderItems() {
     const root = $('items'); root.replaceChildren();
-    GROUPS.forEach(([g, title, unit]) => {
-      const FRIED = ['crazy', 'temp'];
-      const keys = Object.keys(ITEMS).filter((k) => ITEMS[k][1] === g && NEED[k]).sort((a, b) => (FRIED.indexOf(a) - FRIED.indexOf(b)) * (FRIED.includes(a) || FRIED.includes(b) ? 1 : 0) || NEED[b] - NEED[a]);
-      if (!keys.length) return;
-      const head = el('div', 'group-title');
-      head.append(el('span', null, title), el('span', null, `${keys.reduce((s, k) => s + made(k), 0)} من ${keys.reduce((s, k) => s + NEED[k], 0)} ${unit}`));
-      const grid = el('div', 'grid');
-      keys.forEach((k) => {
-        const m = made(k), card = el('div', 'item' + (m >= NEED[k] ? ' full' : ''));
-        const step = el('div', 'step'), minus = el('button', 'minus', '−'), plus = el('button', 'plus', '+'), count = el('div', 'count');
-        minus.type = plus.type = 'button'; minus.dataset.k = plus.dataset.k = k; minus.dataset.d = '-1'; plus.dataset.d = '1';
-        minus.disabled = m <= 0; plus.disabled = m >= NEED[k];
-        minus.setAttribute('aria-label', `نقص واحد من ${ITEMS[k][0]}`); plus.setAttribute('aria-label', `زيادة واحد على ${ITEMS[k][0]}`);
-        count.append(el('b', null, String(m)), el('span', null, ` / ${NEED[k]}`));
-        step.append(minus, count, plus); const pic = el('img'); pic.src = IMG[k] || ''; pic.alt = ''; pic.width = 54; pic.height = 54; card.append(pic, el('div', 'name', ITEMS[k][0]), step); grid.append(card);
+    const FRIED = ['crazy', 'temp'];
+    BATCHES.forEach((B) => {
+      const bt = el('div', 'batch-title'); bt.append(el('span', null, B.title), el('small', null, B.orders.map((o) => o.who).join('، '))); root.append(bt);
+      GROUPS.forEach(([g, title, unit]) => {
+        const keys = Object.keys(ITEMS).filter((k) => ITEMS[k][1] === g && B.need[k]).sort((a, b) => (FRIED.indexOf(a) - FRIED.indexOf(b)) * (FRIED.includes(a) || FRIED.includes(b) ? 1 : 0) || B.need[b] - B.need[a]);
+        if (!keys.length) return;
+        const head = el('div', 'group-title');
+        head.append(el('span', null, title), el('span', null, `${keys.reduce((s, k) => s + made(B, k), 0)} من ${keys.reduce((s, k) => s + B.need[k], 0)} ${unit}`));
+        const grid = el('div', 'grid');
+        keys.forEach((k) => {
+          const m = made(B, k), card = el('div', 'item' + (m >= B.need[k] ? ' full' : ''));
+          const step = el('div', 'step'), minus = el('button', 'minus', '−'), plus = el('button', 'plus', '+'), count = el('div', 'count');
+          minus.type = plus.type = 'button'; minus.dataset.k = plus.dataset.k = k; minus.dataset.b = plus.dataset.b = B.b; minus.dataset.d = '-1'; plus.dataset.d = '1';
+          minus.disabled = m <= 0; plus.disabled = m >= B.need[k];
+          minus.setAttribute('aria-label', `نقص واحد من ${ITEMS[k][0]}`); plus.setAttribute('aria-label', `زيادة واحد على ${ITEMS[k][0]}`);
+          count.append(el('b', null, String(m)), el('span', null, ` / ${B.need[k]}`));
+          const pic = el('img'); pic.src = IMG[k] || ''; pic.alt = ''; pic.width = 54; pic.height = 54;
+          step.append(minus, count, plus); card.append(pic, el('div', 'name', ITEMS[k][0]), step); grid.append(card);
+        });
+        root.append(head, grid);
       });
-      root.append(head, grid);
     });
     const ex = {}; ORDERS.forEach((o) => o.extras.forEach((l) => { ex[l.k] = (ex[l.k] || 0) + l.q; }));
     const head = el('div', 'group-title'); head.append(el('span', null, 'الإضافات'));
@@ -224,16 +235,16 @@
 
   function renderOrders() {
     const root = $('orders'), got = allocate(); root.replaceChildren();
-    const cards = ORDERS.map((o) => orderCard(o, got[o.num]));
+    const cards = BATCHES.map((B) => B.orders.map((o) => orderCard(o, got[o.num])));
     const section = (title, list, emptyText) => { const head = el('div', 'group-title'); head.append(el('span', null, title), el('span', null, String(list.length))); root.append(head); if (list.length) list.forEach((c) => root.append(c.card)); else if (emptyText) root.append(el('div', 'empty', emptyText)); };
-    section('جاهز للتعبئة', cards.filter((c) => c.ready), 'لا يوجد طلب مكتمل بعد. يظهر الطلب هنا أول ما تكتمل أصنافه.');
-    section('قيد التحضير', cards.filter((c) => !c.ready && !c.packed));
-    const done = cards.filter((c) => c.packed); if (done.length) section('تمت التعبئة', done);
+    section('جاهز للتعبئة', cards.flat().filter((c) => c.ready), 'لا يوجد طلب مكتمل بعد. يظهر الطلب هنا أول ما تكتمل أصنافه.');
+    BATCHES.forEach((B, i) => { const list = cards[i].filter((c) => !c.ready && !c.packed); if (list.length) section(`${B.title} · قيد التحضير`, list); });
+    const done = cards.flat().filter((c) => c.packed); if (done.length) section('تمت التعبئة', done);
   }
 
   function render() {
     renderItems(); renderOrders();
-    const m = Object.keys(NEED).reduce((s, k) => s + made(k), 0), p = ORDERS.filter((o) => state.packed[o.num]).length;
+    const m = BATCHES.reduce((s, B) => s + Object.keys(B.need).reduce((a, k) => a + made(B, k), 0), 0), p = ORDERS.filter((o) => state.packed[o.num]).length;
     $('progress').textContent = `تم تحضير ${m} من ${TOTAL} · تعبئة ${p} من ${ORDERS.length}`;
   }
 
@@ -243,7 +254,7 @@
 
   $('items').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-k]'); if (!b || b.disabled) return;
-    const k = b.dataset.k, y = $('items').scrollTop; state.made[k] = Math.max(0, Math.min(NEED[k], made(k) + Number(b.dataset.d)));
+    const k = b.dataset.k, B = BATCHES[Number(b.dataset.b)], y = $('items').scrollTop; state.made[`${B.b}:${k}`] = Math.max(0, Math.min(B.need[k], made(B, k) + Number(b.dataset.d)));
     save(); keepAwake(); render(); $('items').scrollTop = y;
   });
   $('orders').addEventListener('click', (e) => {
